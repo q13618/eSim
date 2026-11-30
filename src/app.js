@@ -51,6 +51,18 @@ const mail = (inner) => `<div style="font-family:-apple-system,Segoe UI,Helvetic
 // a failure continues from where it stopped and never buys a second eSIM. ----
 export async function provision(simId) {
   const sim = () => q.one('SELECT * FROM sims WHERE id = ?', simId);
+  // A freshly bought eSIM is busy upstream for a few seconds, and so is a SIM
+  // right after any change: Telnyx answers 422 "ongoing processing" (or 409).
+  // Wait and try again, within one overall time budget for the request.
+  const deadline = Date.now() + 60_000;
+  const settled = async (fn) => {
+    for (;;) {
+      try { return await fn(); } catch (e) {
+        if (![409, 422].includes(e.status) || Date.now() + 3000 > deadline) throw e;
+        await sleep(3000);
+      }
+    }
+  };
   try {
     if (!(await sim()).telnyx_sim_id) {
       const tag = `nyquiste-sim-${simId}`;
@@ -59,18 +71,15 @@ export async function provision(simId) {
     }
     const id = (await sim()).telnyx_sim_id;
     if (!(await sim()).limit_set) {
-      await telnyx.setDataLimit(id, config.dataLimitMb);
+      await settled(() => telnyx.setDataLimit(id, config.dataLimitMb));
       await q.run('UPDATE sims SET limit_set = 1 WHERE id = ?', simId);
     }
     if (!(await sim()).activation_code) {
-      let code;
-      for (let i = 0; ; i++) { // the code can take a few seconds to appear after purchase
-        try { code = await telnyx.getActivationCode(id); break; } catch (e) { if (i >= 4) throw e; await sleep(2000); }
-      }
+      const code = await settled(() => telnyx.getActivationCode(id));
       await q.run('UPDATE sims SET activation_code = ? WHERE id = ?', code, simId);
     }
     if (!(await sim()).voice_requested) {
-      await telnyx.enableVoice(id);
+      await settled(() => telnyx.enableVoice(id));
       await q.run('UPDATE sims SET voice_requested = 1 WHERE id = ?', simId);
     }
     await q.run("UPDATE sims SET status = 'ready', error = NULL WHERE id = ?", simId);

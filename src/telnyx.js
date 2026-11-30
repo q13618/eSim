@@ -19,7 +19,7 @@ async function request(method, path, { query, body } = {}) {
   try { json = text ? JSON.parse(text) : null; } catch { /* non-JSON error body */ }
   if (!res.ok) {
     const detail = json?.errors?.map((e) => e.detail || e.title).join('; ') || text.slice(0, 300);
-    throw new Error(`Telnyx ${method} ${path} → ${res.status}: ${detail}`);
+    throw Object.assign(new Error(`Telnyx ${method} ${path} → ${res.status}: ${detail}`), { status: res.status });
   }
   return json;
 }
@@ -47,7 +47,7 @@ const live = {
   },
   async getActivationCode(id) {
     const code = (await request('GET', `/sim_cards/${id}/activation_code`)).data?.activation_code;
-    if (!code) throw new Error('Telnyx has not issued the activation code yet');
+    if (!code) throw Object.assign(new Error('Telnyx has not issued the activation code yet'), { status: 409 });
     return code;
   },
   async enableVoice(id) {

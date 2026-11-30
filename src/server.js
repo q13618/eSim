@@ -1,12 +1,8 @@
-import { config, modes } from './config.js';
-import { createApp } from './app.js';
-import { startWorker } from './worker.js';
+import { createApp, config } from './app.js';
+import { telnyx } from './telnyx.js';
 
-const app = createApp();
-if (!config.disableWorker) startWorker();
-
-app.listen(config.port, () => {
-  console.log(`Nyquiste eSIM Store → ${config.baseUrl}`);
-  console.log(`  Telnyx: ${modes.telnyx} · payments: ${modes.payments} · email: ${modes.email}`);
-  if (config.isProd && !config.adminPassword) console.log('  ADMIN_PASSWORD is not set: the admin panel is disabled.');
+createApp().listen(config.port, () => {
+  console.log(`Nyquiste eSIM → ${config.baseUrl}`);
+  console.log(`  Telnyx: ${telnyx.mode} · email: ${config.resendKey ? 'resend' : 'console'}`);
+  if (!config.sitePassword) console.log('  SITE_PASSWORD is not set: the site is closed.');
 });

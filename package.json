@@ -21,8 +21,7 @@
   "homepage": "https://github.com/q13618/eSim#readme",
   "dependencies": {
     "express": "^4.22.3",
-    "qrcode": "^1.5.4",
-    "stripe": "^23.2.0"
+    "qrcode": "^1.5.4"
   },
   "type": "module",
   "private": true,

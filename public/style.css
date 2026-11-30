@@ -179,17 +179,10 @@ th { color: var(--muted); font-weight: 600; font-size: .8rem; }
 tr.total td { font-weight: 700; }
 td.err, .err { color: var(--bad); white-space: normal; max-width: 320px; font-size: .8rem; }
 
-/* Admin */
-.modes { color: var(--muted); font-size: .85rem; margin: 0 0 12px; }
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
-.stats > div { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
-.stats span { display: block; color: var(--muted); font-size: .82rem; }
-.stats b { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
-.row { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
-.admin input.short { width: 90px; }
-.admin td input { width: 140px; padding: 4px 8px; }
-.admin form.inline input, .admin form.inline select { width: auto; padding: 6px 8px; }
-.settings { max-width: 560px; }
-.settings fieldset { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 20px 20px; margin-bottom: 16px; }
-.settings legend { font-weight: 700; color: var(--ink); padding: 0 6px; font-size: 1rem; }
-iframe.mail { width: 100%; height: 720px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+/* MVP */
+.card.get { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+.card.get form { text-align: right; }
+.card.get .btn.primary { width: auto; margin: 0; font-size: 1.05rem; padding: 12px 24px; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+nav span { color: var(--muted); }
+@media (max-width: 560px) { .card.get form { text-align: left; width: 100%; } .card.get .btn.primary { width: 100%; } nav span { display: none; } }

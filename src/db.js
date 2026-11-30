@@ -1,5 +1,5 @@
-// libSQL: a local SQLite file in development, a hosted Turso database in
-// production (Vercel has no persistent disk).
+// libSQL: a SQLite file (data/store.db locally, /data/store.db on Render's
+// persistent disk). Setting TURSO_DATABASE_URL switches to a hosted database.
 import { createClient } from '@libsql/client';
 import { mkdirSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';

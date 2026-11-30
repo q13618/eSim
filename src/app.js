@@ -11,8 +11,8 @@ import { telnyx } from './telnyx.js';
 const env = process.env;
 export const config = {
   port: Number(env.PORT || 3000),
-  // On Vercel the production domain is known, so BASE_URL is optional there.
-  baseUrl: (env.BASE_URL || (env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : `http://localhost:${env.PORT || 3000}`)).replace(/\/$/, ''),
+  // Render provides the public URL of the service, so BASE_URL is optional there.
+  baseUrl: (env.BASE_URL || env.RENDER_EXTERNAL_URL || `http://localhost:${env.PORT || 3000}`).replace(/\/$/, ''),
   sitePassword: env.SITE_PASSWORD || (env.NODE_ENV === 'production' ? '' : 'esim'),
   resendKey: env.RESEND_API_KEY || '',
   mailFrom: env.MAIL_FROM || 'Nyquiste eSIM <esim@sms.airppp.com>',

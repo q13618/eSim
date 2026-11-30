@@ -1,0 +1,26 @@
+# Render Blueprint: one always-on Node web service with a small persistent
+# disk for the SQLite database.
+services:
+  - type: web
+    name: nyquiste-esim
+    runtime: node
+    region: oregon
+    plan: starter              # a persistent disk needs a paid instance
+    buildCommand: npm ci --omit=dev
+    startCommand: node src/server.js
+    healthCheckPath: /healthz
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        value: file:/data/store.db
+      - key: SITE_PASSWORD     # entered in the Render dashboard, not stored in git
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: TELNYX_API_KEY
+        sync: false

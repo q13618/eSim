@@ -28,11 +28,15 @@ npm start
 npm test
 ```
 
-## 部署到 Vercel
+## 部署到 Render
 
-1. 在 Vercel 导入这个 GitHub 仓库，不需要改任何构建设置。
-2. 在项目的 Storage 里添加 **Turso** 数据库（Marketplace 集成），它会自动写入 `TURSO_DATABASE_URL` 和 `TURSO_AUTH_TOKEN`。Vercel 没有持久磁盘，所以数据必须放在托管数据库里。
-3. 在 Environment Variables 里填下表的变量，然后重新部署。
+仓库里的 `render.yaml` 是一个 Blueprint：一个常驻的 Node 服务，加一块 1 GB 的持久磁盘存 SQLite 数据库。
+
+1. 在 Render 控制台选 New → Blueprint，连接这个 GitHub 仓库并选择分支。
+2. 按提示填三个变量：`SITE_PASSWORD`、`RESEND_API_KEY`、`TELNYX_API_KEY`。
+3. 点 Apply，等部署完成。
+
+持久磁盘需要付费实例，所以 Blueprint 用的是 Starter 档。不想付费的话，可以删掉 `render.yaml` 里的 `disk` 和 `DATABASE_URL`，把 `plan` 改成 `free`，再设置 `TURSO_DATABASE_URL` 和 `TURSO_AUTH_TOKEN` 用 Turso 的免费托管数据库；免费实例闲置后会休眠，第一次打开要等几十秒。
 
 | 变量 | 说明 |
 | --- | --- |
@@ -40,12 +44,12 @@ npm test
 | `RESEND_API_KEY` | Resend 的 key |
 | `TELNYX_API_KEY` | Telnyx 的 key。**填了之后每次领取都会真实购买一张 eSIM** |
 | `MAIL_FROM` | 可选。默认 `Nyquiste eSIM <esim@sms.airppp.com>`，域名必须在 Resend 里验证通过 |
-| `BASE_URL` | 可选。默认用 Vercel 的正式域名；绑了自己的域名就填它（邮件里的二维码图片和链接用） |
+| `BASE_URL` | 可选。默认用 Render 分配的 `onrender.com` 地址；绑了自己的域名就填它（邮件里的二维码图片和链接用） |
 | `START_BALANCE` / `ESIM_PRICE` | 可选。默认都是 8.88，所以每个账户正好能领一张 |
 | `MAX_ESIMS` | 可选。全站最多发出的 eSIM 总数，默认 20，用来封顶 Telnyx 费用 |
 | `DATA_LIMIT_MB` | 可选。每张 eSIM 每周期数据上限，默认 100 |
 
-本地开发不需要 Turso，数据存在 `data/store.db`；本地变量可以写在 `.env`（参考 `.env.example`）。
+本地开发时数据存在 `data/store.db`，变量可以写在 `.env`（参考 `.env.example`）。
 
 ## 开通过程
 
@@ -62,7 +66,7 @@ npm test
 ```
 src/app.js      全部路由和页面
 src/telnyx.js   Telnyx 客户端和本地模拟器
-src/db.js       表结构（本地 SQLite 文件，线上 Turso）
-src/server.js   本地入口
-api/index.js    Vercel 入口
+src/db.js       表结构（SQLite 文件）
+src/server.js   入口
+render.yaml     Render 部署配置
 ```

@@ -44,6 +44,11 @@ CREATE TABLE IF NOT EXISTS sims (
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
 
+// Columns added after the first release. SQLite has no ADD COLUMN IF NOT EXISTS.
+for (const column of ['voice_enabled INTEGER NOT NULL DEFAULT 0', 'install_status TEXT']) {
+  try { await client.execute(`ALTER TABLE sims ADD COLUMN ${column}`); } catch (e) { if (!/duplicate column/i.test(e.message)) throw e; }
+}
+
 const exec = (sql, args) => client.execute({ sql, args });
 export const q = {
   one: async (sql, ...a) => (await exec(sql, a)).rows[0],

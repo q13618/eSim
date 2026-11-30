@@ -8,7 +8,7 @@ process.env.MAX_ESIMS = '3';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { createApp, outbox } = await import('../src/app.js');
+const { createApp, outbox, idle } = await import('../src/app.js');
 const { q } = await import('../src/db.js');
 const { telnyx } = await import('../src/telnyx.js');
 
@@ -61,6 +61,8 @@ test('sign in, start with $8.88, get an eSIM, see the QR and get the email', asy
   assert.match(home.text, /\$8\.88/);
 
   assert.equal((await http('/esim', {})).status, 303);
+  assert.match((await http('/')).text, /class="steps"|<svg/, 'progress (or the result) shows straight away');
+  await idle();
   const sim = await q.one('SELECT s.* FROM sims s JOIN users u ON u.id = s.user_id WHERE u.email = ?', 'a@example.com');
   assert.equal(sim.status, 'ready');
   assert.match(sim.activation_code, /^LPA:1\$/);
@@ -68,16 +70,14 @@ test('sign in, start with $8.88, get an eSIM, see the QR and get the email', asy
 
   home = await http('/');
   assert.match(home.text, /<svg/, 'QR code is on the page');
-  assert.match(home.text, /disabled/, 'no balance left for a second eSIM');
+  assert.doesNotMatch(home.text, /action="\/esim"/, 'no balance left for a second eSIM');
+  assert.match(home.text, /\+1 \(580\)/, 'the number is shown as soon as the eSIM is ready');
   const ready = outbox.filter((m) => m.to === 'a@example.com' && m.html.includes(`/qr/${sim.token}.png`));
   assert.equal(ready.length, 1, 'one notification email with the QR image');
 
   // The QR image in the email loads without any cookie.
   const png = await fetch(`${base}/qr/${sim.token}.png`);
   assert.equal(png.headers.get('content-type'), 'image/png');
-
-  await http('/'); // number arrives a moment later
-  assert.match((await http('/')).text, /\+1 \(580\)/);
 
   // A second attempt is refused and nothing more is bought.
   assert.equal((await http('/esim', {})).location, '/?e=balance');
@@ -88,18 +88,23 @@ test('a failed setup is charged once and retry does not buy a second eSIM', asyn
   const http = client();
   await signIn(http, 'b@example.com');
   const before = telnyx.count();
-  telnyx.failNext = 1; // purchase fails
+
+  // The purchase works but every later step keeps failing.
+  const real = telnyx.setDataLimit;
+  telnyx.setDataLimit = async () => { throw new Error('upstream is down'); };
   await http('/esim', {});
+  await idle();
   let sim = await q.one('SELECT s.* FROM sims s JOIN users u ON u.id = s.user_id WHERE u.email = ?', 'b@example.com');
   assert.equal(sim.status, 'pending');
-  assert.match((await http('/')).text, /retry/);
+  assert.match(sim.error, /upstream is down/);
+  assert.match((await http('/')).text, /\/retry/, 'retry button after automatic attempts are exhausted');
 
-  telnyx.failNext = 1; // purchase works, data limit fails
+  telnyx.setDataLimit = real;
   await http(`/esim/${sim.id}/retry`, {});
-  await http(`/esim/${sim.id}/retry`, {});
+  await idle();
   sim = await q.one('SELECT * FROM sims WHERE id = ?', sim.id);
   assert.equal(sim.status, 'ready');
-  assert.equal(telnyx.count(), before + 1);
+  assert.equal(telnyx.count(), before + 1, 'exactly one eSIM bought across all attempts');
   assert.equal((await q.one("SELECT balance_cents FROM users WHERE email = 'b@example.com'")).balance_cents, 0);
 });
 
@@ -107,6 +112,7 @@ test('the site-wide eSIM cap stops further purchases without charging', async ()
   const http = client();
   await signIn(http, 'c@example.com');
   await http('/esim', {}); // third and last allowed
+  await idle();
   const http2 = client();
   await signIn(http2, 'd@example.com');
   assert.equal((await http2('/esim', {})).location, '/?e=soldout');

@@ -24,7 +24,7 @@ async function request(method, path, { query, body } = {}) {
   return json;
 }
 
-const map = (d) => ({ id: d.id, iccid: d.iccid, msisdn: d.msisdn || null, voiceEnabled: !!d.voice_enabled });
+const map = (d) => ({ id: d.id, iccid: d.iccid, msisdn: d.msisdn || null, voiceEnabled: !!d.voice_enabled, installStatus: d.esim_installation_status || null });
 
 const live = {
   mode: 'live',
@@ -63,7 +63,7 @@ const mock = {
   fail() { if (this.failNext > 0) { this.failNext--; throw new Error('Mock Telnyx: simulated failure'); } },
   async purchaseEsim(tag) {
     this.fail();
-    const sim = { id: randomUUID(), iccid: '8931121000000' + String(Math.random()).slice(2, 9), tag, msisdn: null, voiceEnabled: false, polls: 0 };
+    const sim = { id: randomUUID(), iccid: '8931121000000' + String(Math.random()).slice(2, 9), tag, msisdn: '+1580' + String(Math.random()).slice(2, 9), voiceEnabled: false, polls: 0 }; // the number comes with the eSIM
     sims.set(sim.id, sim);
     return map(sim);
   },
@@ -73,11 +73,11 @@ const mock = {
   },
   async getSim(id) {
     const sim = sims.get(id);
-    // The number shows up a moment after voice is requested, like upstream.
+    // Voice comes up a moment after it is requested, like upstream.
     if (sim.voicePending && ++sim.polls >= 2) {
-      Object.assign(sim, { voicePending: false, voiceEnabled: true, msisdn: '+1580' + String(Math.random()).slice(2, 9) });
+      Object.assign(sim, { voicePending: false, voiceEnabled: true });
     }
-    return { id: sim.id, iccid: sim.iccid, msisdn: sim.msisdn, voiceEnabled: sim.voiceEnabled };
+    return { id: sim.id, iccid: sim.iccid, msisdn: sim.msisdn, voiceEnabled: sim.voiceEnabled, installStatus: 'released' };
   },
   async setDataLimit(id, mb) { this.fail(); sims.get(id).limit = mb; },
   async getActivationCode(id) { this.fail(); return `LPA:1$mock.sm-dp.example.com$${id.replace(/-/g, '').slice(0, 20).toUpperCase()}`; },

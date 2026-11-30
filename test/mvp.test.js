@@ -1,5 +1,5 @@
 // Drives the real HTTP app against the Telnyx simulator.
-process.env.DATABASE_PATH = ':memory:';
+process.env.DATABASE_URL = ':memory:';
 process.env.TELNYX_API_KEY = '';
 process.env.RESEND_API_KEY = '';
 process.env.SITE_PASSWORD = 'letmein';
@@ -61,10 +61,10 @@ test('sign in, start with $8.88, get an eSIM, see the QR and get the email', asy
   assert.match(home.text, /\$8\.88/);
 
   assert.equal((await http('/esim', {})).status, 303);
-  const sim = q.one('SELECT s.* FROM sims s JOIN users u ON u.id = s.user_id WHERE u.email = ?', 'a@example.com');
+  const sim = await q.one('SELECT s.* FROM sims s JOIN users u ON u.id = s.user_id WHERE u.email = ?', 'a@example.com');
   assert.equal(sim.status, 'ready');
   assert.match(sim.activation_code, /^LPA:1\$/);
-  assert.equal(q.one("SELECT balance_cents FROM users WHERE email = 'a@example.com'").balance_cents, 0);
+  assert.equal((await q.one("SELECT balance_cents FROM users WHERE email = 'a@example.com'")).balance_cents, 0);
 
   home = await http('/');
   assert.match(home.text, /<svg/, 'QR code is on the page');
@@ -90,17 +90,17 @@ test('a failed setup is charged once and retry does not buy a second eSIM', asyn
   const before = telnyx.count();
   telnyx.failNext = 1; // purchase fails
   await http('/esim', {});
-  let sim = q.one('SELECT s.* FROM sims s JOIN users u ON u.id = s.user_id WHERE u.email = ?', 'b@example.com');
+  let sim = await q.one('SELECT s.* FROM sims s JOIN users u ON u.id = s.user_id WHERE u.email = ?', 'b@example.com');
   assert.equal(sim.status, 'pending');
   assert.match((await http('/')).text, /retry/);
 
   telnyx.failNext = 1; // purchase works, data limit fails
   await http(`/esim/${sim.id}/retry`, {});
   await http(`/esim/${sim.id}/retry`, {});
-  sim = q.one('SELECT * FROM sims WHERE id = ?', sim.id);
+  sim = await q.one('SELECT * FROM sims WHERE id = ?', sim.id);
   assert.equal(sim.status, 'ready');
   assert.equal(telnyx.count(), before + 1);
-  assert.equal(q.one("SELECT balance_cents FROM users WHERE email = 'b@example.com'").balance_cents, 0);
+  assert.equal((await q.one("SELECT balance_cents FROM users WHERE email = 'b@example.com'")).balance_cents, 0);
 });
 
 test('the site-wide eSIM cap stops further purchases without charging', async () => {
@@ -110,5 +110,5 @@ test('the site-wide eSIM cap stops further purchases without charging', async ()
   const http2 = client();
   await signIn(http2, 'd@example.com');
   assert.equal((await http2('/esim', {})).location, '/?e=soldout');
-  assert.equal(q.one("SELECT balance_cents FROM users WHERE email = 'd@example.com'").balance_cents, 888);
+  assert.equal((await q.one("SELECT balance_cents FROM users WHERE email = 'd@example.com'")).balance_cents, 888);
 });

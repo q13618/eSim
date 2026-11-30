@@ -12,7 +12,7 @@
 
 ## 运行
 
-需要 Node.js 22.13 以上。
+需要 Node.js 20 以上。
 
 ```bash
 npm install
@@ -28,22 +28,24 @@ npm start
 npm test
 ```
 
-## 配置
+## 部署到 Vercel
 
-复制 `.env.example` 为 `.env`：
+1. 在 Vercel 导入这个 GitHub 仓库，不需要改任何构建设置。
+2. 在项目的 Storage 里添加 **Turso** 数据库（Marketplace 集成），它会自动写入 `TURSO_DATABASE_URL` 和 `TURSO_AUTH_TOKEN`。Vercel 没有持久磁盘，所以数据必须放在托管数据库里。
+3. 在 Environment Variables 里填下表的变量，然后重新部署。
 
 | 变量 | 说明 |
 | --- | --- |
-| `SITE_PASSWORD` | 访问密码。生产环境必填，不填则网站关闭 |
-| `RESEND_API_KEY` | Resend 的 key。留空则邮件只打印在控制台 |
-| `MAIL_FROM` | 发件人，默认 `Nyquiste eSIM <esim@airppp.com>`，域名必须在 Resend 里验证通过 |
+| `SITE_PASSWORD` | 访问密码。必填，不填则网站关闭 |
+| `RESEND_API_KEY` | Resend 的 key |
 | `TELNYX_API_KEY` | Telnyx 的 key。**填了之后每次领取都会真实购买一张 eSIM** |
-| `BASE_URL` | 网站的公开地址，邮件里的二维码图片和链接用它 |
-| `START_BALANCE` / `ESIM_PRICE` | 默认都是 8.88，所以每个账户正好能领一张 |
-| `MAX_ESIMS` | 全站最多发出的 eSIM 总数，默认 20，用来封顶 Telnyx 费用 |
-| `DATA_LIMIT_MB` | 每张 eSIM 每周期数据上限，默认 100 |
+| `MAIL_FROM` | 可选。默认 `Nyquiste eSIM <esim@sms.airppp.com>`，域名必须在 Resend 里验证通过 |
+| `BASE_URL` | 可选。默认用 Vercel 的正式域名；绑了自己的域名就填它（邮件里的二维码图片和链接用） |
+| `START_BALANCE` / `ESIM_PRICE` | 可选。默认都是 8.88，所以每个账户正好能领一张 |
+| `MAX_ESIMS` | 可选。全站最多发出的 eSIM 总数，默认 20，用来封顶 Telnyx 费用 |
+| `DATA_LIMIT_MB` | 可选。每张 eSIM 每周期数据上限，默认 100 |
 
-部署需要一个常驻进程和持久磁盘（SQLite 文件），仓库带了 `Dockerfile`，数据目录是 `/data`。
+本地开发不需要 Turso，数据存在 `data/store.db`；本地变量可以写在 `.env`（参考 `.env.example`）。
 
 ## 开通过程
 
@@ -60,6 +62,7 @@ npm test
 ```
 src/app.js      全部路由和页面
 src/telnyx.js   Telnyx 客户端和本地模拟器
-src/db.js       SQLite 表结构
-src/server.js   入口
+src/db.js       表结构（本地 SQLite 文件，线上 Turso）
+src/server.js   本地入口
+api/index.js    Vercel 入口
 ```

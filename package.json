@@ -20,12 +20,13 @@
   },
   "homepage": "https://github.com/q13618/eSim#readme",
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "express": "^4.22.3",
     "qrcode": "^1.5.4"
   },
   "type": "module",
   "private": true,
   "engines": {
-    "node": ">=22.13"
+    "node": ">=20"
   }
 }

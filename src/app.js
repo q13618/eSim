@@ -5,16 +5,17 @@ import express from 'express';
 import QRCode from 'qrcode';
 import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { q, tx, now, later, token, secret } from './db.js';
+import { q, now, later, token, SECRET } from './db.js';
 import { telnyx } from './telnyx.js';
 
 const env = process.env;
 export const config = {
   port: Number(env.PORT || 3000),
-  baseUrl: (env.BASE_URL || `http://localhost:${env.PORT || 3000}`).replace(/\/$/, ''),
+  // On Vercel the production domain is known, so BASE_URL is optional there.
+  baseUrl: (env.BASE_URL || (env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : `http://localhost:${env.PORT || 3000}`)).replace(/\/$/, ''),
   sitePassword: env.SITE_PASSWORD || (env.NODE_ENV === 'production' ? '' : 'esim'),
   resendKey: env.RESEND_API_KEY || '',
-  mailFrom: env.MAIL_FROM || 'Nyquiste eSIM <esim@airppp.com>',
+  mailFrom: env.MAIL_FROM || 'Nyquiste eSIM <esim@sms.airppp.com>',
   startBalance: Math.round(Number(env.START_BALANCE || 8.88) * 100),
   price: Math.round(Number(env.ESIM_PRICE || 8.88) * 100),
   dataLimitMb: Number(env.DATA_LIMIT_MB || 100),
@@ -51,31 +52,31 @@ const mail = (inner) => `<div style="font-family:-apple-system,Segoe UI,Helvetic
 export async function provision(simId) {
   const sim = () => q.one('SELECT * FROM sims WHERE id = ?', simId);
   try {
-    if (!sim().telnyx_sim_id) {
+    if (!(await sim()).telnyx_sim_id) {
       const tag = `nyquiste-sim-${simId}`;
       const bought = (await telnyx.findSimByTag(tag)) || (await telnyx.purchaseEsim(tag));
-      q.run('UPDATE sims SET telnyx_sim_id = ?, iccid = ? WHERE id = ?', bought.id, bought.iccid, simId);
+      await q.run('UPDATE sims SET telnyx_sim_id = ?, iccid = ? WHERE id = ?', bought.id, bought.iccid, simId);
     }
-    const id = sim().telnyx_sim_id;
-    if (!sim().limit_set) {
+    const id = (await sim()).telnyx_sim_id;
+    if (!(await sim()).limit_set) {
       await telnyx.setDataLimit(id, config.dataLimitMb);
-      q.run('UPDATE sims SET limit_set = 1 WHERE id = ?', simId);
+      await q.run('UPDATE sims SET limit_set = 1 WHERE id = ?', simId);
     }
-    if (!sim().activation_code) {
+    if (!(await sim()).activation_code) {
       let code;
       for (let i = 0; ; i++) { // the code can take a few seconds to appear after purchase
         try { code = await telnyx.getActivationCode(id); break; } catch (e) { if (i >= 4) throw e; await sleep(2000); }
       }
-      q.run('UPDATE sims SET activation_code = ? WHERE id = ?', code, simId);
+      await q.run('UPDATE sims SET activation_code = ? WHERE id = ?', code, simId);
     }
-    if (!sim().voice_requested) {
+    if (!(await sim()).voice_requested) {
       await telnyx.enableVoice(id);
-      q.run('UPDATE sims SET voice_requested = 1 WHERE id = ?', simId);
+      await q.run('UPDATE sims SET voice_requested = 1 WHERE id = ?', simId);
     }
-    q.run("UPDATE sims SET status = 'ready', error = NULL WHERE id = ?", simId);
+    await q.run("UPDATE sims SET status = 'ready', error = NULL WHERE id = ?", simId);
   } catch (err) {
     console.error(`[provision] sim ${simId}:`, err.message);
-    q.run('UPDATE sims SET error = ? WHERE id = ?', String(err.message).slice(0, 500), simId);
+    await q.run('UPDATE sims SET error = ? WHERE id = ?', String(err.message).slice(0, 500), simId);
     return false;
   }
   await notify(simId);
@@ -83,7 +84,7 @@ export async function provision(simId) {
 }
 
 async function notify(simId) {
-  const sim = q.one('SELECT s.*, u.email FROM sims s JOIN users u ON u.id = s.user_id WHERE s.id = ?', simId);
+  const sim = await q.one('SELECT s.*, u.email FROM sims s JOIN users u ON u.id = s.user_id WHERE s.id = ?', simId);
   if (sim.emailed) return;
   try {
     await sendEmail(sim.email, '你的 eSIM 已就绪 / Your eSIM is ready', mail(`
@@ -92,7 +93,7 @@ async function notify(simId) {
 <p style="font-size:13px;color:#647084">看不到二维码？手动输入激活码 / Can't see it? Enter the code manually:<br><code style="word-break:break-all">${esc(sim.activation_code)}</code></p>
 <p><a href="${config.baseUrl}/">打开网站查看号码 / Open the site to see your number</a></p>
 <p style="font-size:13px;color:#647084">不支持短信 · 通话仅限美国 · 每周期数据上限 ${config.dataLimitMb} MB<br>No SMS · US calling only · ${config.dataLimitMb} MB data cap per cycle</p>`));
-    q.run('UPDATE sims SET emailed = 1 WHERE id = ?', simId);
+    await q.run('UPDATE sims SET emailed = 1 WHERE id = ?', simId);
   } catch (err) {
     console.error('[email]', err.message);
   }
@@ -104,7 +105,7 @@ async function refreshNumber(sim) {
   try {
     const remote = await telnyx.getSim(sim.telnyx_sim_id);
     if (remote.msisdn) {
-      q.run('UPDATE sims SET phone_number = ? WHERE id = ?', remote.msisdn, sim.id);
+      await q.run('UPDATE sims SET phone_number = ? WHERE id = ?', remote.msisdn, sim.id);
       sim.phone_number = remote.msisdn;
     }
   } catch (err) {
@@ -169,10 +170,11 @@ export function createApp() {
   app.use(express.static(fileURLToPath(new URL('../public', import.meta.url))));
   app.use(express.urlencoded({ extended: false, limit: '20kb' }));
 
+  const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
   const secure = config.baseUrl.startsWith('https://');
   const setCookie = (res, name, value, maxAge) =>
     res.append('Set-Cookie', `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`);
-  const gateValue = () => createHmac('sha256', secret()).update('gate:' + config.sitePassword).digest('hex');
+  const gateValue = () => createHmac('sha256', SECRET).update('gate:' + config.sitePassword).digest('hex');
 
   // Simple in-memory limiter for password and code guesses.
   const hits = new Map();
@@ -184,27 +186,27 @@ export function createApp() {
     return list.length > max;
   };
 
-  app.use((req, res, next) => {
+  app.use(wrap(async (req, res, next) => {
     res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
     const cookies = Object.fromEntries((req.headers.cookie || '').split(';').map((p) => p.trim().split('=').map(decodeURIComponent)).filter((p) => p.length === 2));
     if (['en', 'zh'].includes(req.query.lang)) { setCookie(res, 'lang', req.query.lang, 31536000); cookies.lang = req.query.lang; }
     req.lang = ['en', 'zh'].includes(cookies.lang) ? cookies.lang : (/^zh/i.test(req.headers['accept-language'] || 'zh') ? 'zh' : 'en');
     req.t = (zh, en) => (req.lang === 'en' ? en : zh);
     req.gated = !!config.sitePassword && safeEqual(cookies.gate || '', gateValue());
-    const s = cookies.sid && q.one('SELECT user_id FROM sessions WHERE id = ? AND expires_at > ?', sha(cookies.sid), now());
-    req.user = s ? q.one('SELECT * FROM users WHERE id = ?', s.user_id) : null;
+    const s = cookies.sid && await q.one('SELECT user_id FROM sessions WHERE id = ? AND expires_at > ?', sha(cookies.sid), now());
+    req.user = s ? await q.one('SELECT * FROM users WHERE id = ?', s.user_id) : null;
     req.sid = cookies.sid;
     next();
-  });
+  }));
 
   app.get('/healthz', (req, res) => res.json({ ok: true }));
 
   // QR image for the email. The token in the URL is the secret.
-  app.get('/qr/:token.png', async (req, res, next) => {
-    const sim = q.one('SELECT activation_code FROM sims WHERE token = ?', req.params.token);
+  app.get('/qr/:token.png', wrap(async (req, res, next) => {
+    const sim = await q.one('SELECT activation_code FROM sims WHERE token = ?', req.params.token);
     if (!sim?.activation_code) return next();
     res.type('png').send(await QRCode.toBuffer(sim.activation_code, { width: 440, margin: 2 }));
-  });
+  }));
 
   // ---- 1. Password wall ----
   const gatePage = (req, error = '') => page(req, {
@@ -248,14 +250,14 @@ ${error ? `<p class="error">${esc(error)}</p>` : ''}
 
   app.get('/login', (req, res) => (req.user ? res.redirect('/') : res.send(loginPage(req))));
 
-  app.post('/login', async (req, res) => {
+  app.post('/login', wrap(async (req, res) => {
     const email = String(req.body.email || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 254) return res.status(400).send(loginPage(req, { error: req.t('请输入有效的邮箱。', 'Enter a valid email address.') }));
     if (limited(`send:${email}`, 3, 10 * 60_000) || limited(`send:${req.ip}`, 10, 10 * 60_000)) {
       return res.status(429).send(loginPage(req, { error: req.t('发送过于频繁，请稍后再试。', 'Too many codes requested. Try again later.') }));
     }
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-    q.run(`INSERT INTO login_codes (email, code_hash, expires_at, attempts) VALUES (?, ?, ?, 0)
+    await q.run(`INSERT INTO login_codes (email, code_hash, expires_at, attempts) VALUES (?, ?, ?, 0)
            ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0`,
       email, sha(code), later(600));
     try {
@@ -268,32 +270,32 @@ ${error ? `<p class="error">${esc(error)}</p>` : ''}
       return res.status(502).send(loginPage(req, { error: req.t('验证码邮件发送失败，请稍后再试。', 'We could not send the email. Try again shortly.') }));
     }
     res.send(loginPage(req, { email }));
-  });
+  }));
 
-  app.post('/verify', (req, res) => {
+  app.post('/verify', wrap(async (req, res) => {
     const email = String(req.body.email || '').trim().toLowerCase();
-    const row = q.one('SELECT * FROM login_codes WHERE email = ?', email);
+    const row = await q.one('SELECT * FROM login_codes WHERE email = ?', email);
     const bad = (msg) => res.status(401).send(loginPage(req, { email, error: msg }));
     if (!row || row.expires_at < now() || row.attempts >= 5) return bad(req.t('验证码已失效，请重新获取。', 'This code has expired. Request a new one.'));
     if (!safeEqual(sha(String(req.body.code || '').trim()), row.code_hash)) {
-      q.run('UPDATE login_codes SET attempts = attempts + 1 WHERE email = ?', email);
+      await q.run('UPDATE login_codes SET attempts = attempts + 1 WHERE email = ?', email);
       return bad(req.t('验证码不正确。', 'Wrong code.'));
     }
-    q.run('DELETE FROM login_codes WHERE email = ?', email);
+    await q.run('DELETE FROM login_codes WHERE email = ?', email);
     // ---- 3. Every new account starts with the default balance ----
-    q.run('INSERT INTO users (email, balance_cents, created_at) VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING', email, config.startBalance, now());
-    const user = q.one('SELECT id FROM users WHERE email = ?', email);
+    await q.run('INSERT INTO users (email, balance_cents, created_at) VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING', email, config.startBalance, now());
+    const user = await q.one('SELECT id FROM users WHERE email = ?', email);
     const sid = token(32);
-    q.run('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)', sha(sid), user.id, later(30 * 86400));
+    await q.run('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)', sha(sid), user.id, later(30 * 86400));
     setCookie(res, 'sid', sid, 30 * 86400);
     res.redirect('/');
-  });
+  }));
 
-  app.post('/logout', (req, res) => {
-    if (req.sid) q.run('DELETE FROM sessions WHERE id = ?', sha(req.sid));
+  app.post('/logout', wrap(async (req, res) => {
+    if (req.sid) await q.run('DELETE FROM sessions WHERE id = ?', sha(req.sid));
     setCookie(res, 'sid', '', 0);
     res.redirect('/login');
-  });
+  }));
 
   app.use((req, res, next) => (req.user ? next() : res.redirect('/login')));
 
@@ -301,7 +303,7 @@ ${error ? `<p class="error">${esc(error)}</p>` : ''}
   app.get('/', async (req, res, next) => {
     try {
       const t = req.t;
-      const sims = q.all('SELECT * FROM sims WHERE user_id = ? ORDER BY id DESC', req.user.id);
+      const sims = await q.all('SELECT * FROM sims WHERE user_id = ? ORDER BY id DESC', req.user.id);
       for (const s of sims) await refreshNumber(s);
       const waiting = sims.some((s) => s.status === 'ready' && !s.phone_number);
       const canBuy = req.user.balance_cents >= config.price;
@@ -330,15 +332,11 @@ ${cards.join('')}`,
 
   app.post('/esim', async (req, res, next) => {
     try {
-      // Charge and reserve in one transaction, so a double click cannot spend the balance twice.
-      const result = tx(() => {
-        const user = q.one('SELECT balance_cents FROM users WHERE id = ?', req.user.id);
-        if (user.balance_cents < config.price) return { e: 'balance' };
-        if (q.one('SELECT COUNT(*) n FROM sims').n >= config.maxEsims) return { e: 'soldout' };
-        q.run('UPDATE users SET balance_cents = balance_cents - ? WHERE id = ?', config.price, req.user.id);
-        return { id: q.run("INSERT INTO sims (token, user_id, status, created_at) VALUES (?, ?, 'pending', ?)", token(), req.user.id, now()).lastInsertRowid };
-      });
-      if (result.e) return res.redirect(`/?e=${result.e}`);
+      if ((await q.one('SELECT COUNT(*) n FROM sims')).n >= config.maxEsims) return res.redirect('/?e=soldout');
+      // One conditional UPDATE, so a double click cannot spend the balance twice.
+      const paid = await q.run('UPDATE users SET balance_cents = balance_cents - ? WHERE id = ? AND balance_cents >= ?', config.price, req.user.id, config.price);
+      if (!paid.changes) return res.redirect('/?e=balance');
+      const result = { id: (await q.run("INSERT INTO sims (token, user_id, status, created_at) VALUES (?, ?, 'pending', ?)", token(), req.user.id, now())).lastInsertRowid };
       await provision(result.id);
       res.redirect(303, '/');
     } catch (err) { next(err); }
@@ -346,7 +344,7 @@ ${cards.join('')}`,
 
   app.post('/esim/:id/retry', async (req, res, next) => {
     try {
-      const sim = q.one("SELECT id FROM sims WHERE id = ? AND user_id = ? AND status = 'pending'", Number(req.params.id), req.user.id);
+      const sim = await q.one("SELECT id FROM sims WHERE id = ? AND user_id = ? AND status = 'pending'", Number(req.params.id), req.user.id);
       if (sim) await provision(sim.id);
       res.redirect(303, '/');
     } catch (err) { next(err); }
